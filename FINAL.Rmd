@@ -1,0 +1,323 @@
+---
+title: "All Lines test."
+output: html_document
+date: "2026-02-12"
+---
+```{r}
+#install.packages("readr")
+#install.packages("dplyr")
+```
+
+
+```{r}
+library(readr)
+library(dplyr)
+
+# Read files
+data_2022 <- read_csv("All2022.csv")
+data_2023 <- read_csv("All2023.csv")
+data_2024 <- read_csv("All2024.csv")
+
+# Merge (stack rows)
+combined_data <- bind_rows(data_2022, data_2023, data_2024)
+
+# View result
+str(combined_data)
+
+```
+
+
+```{r}
+library(dplyr)
+
+cleaned_data <- combined_data %>%
+  
+  # Create provider ranking
+  mutate(provider_rank = case_when(
+    LineProvider == "Bovada" ~ 1,
+    LineProvider == "DraftKings" ~ 2,
+    LineProvider == "ESPN Bet" ~ 3,
+    TRUE ~ 4  # any other provider gets lowest priority
+  )) %>%
+  
+  # Sort so best provider comes first within each Id
+  arrange(Id, provider_rank) %>%
+  
+  # Keep first row per Id
+  group_by(Id) %>%
+  slice(1) %>%
+  ungroup() %>%
+  
+  # Remove helper column
+  select(-provider_rank)
+
+# Check result
+nrow(cleaned_data)
+
+str(cleaned_data)
+```
+```{r}
+library(dplyr)
+
+team_game_results <- cleaned_data %>%
+  
+  # Home team rows
+  transmute(
+    Id,
+    Team = HomeTeam,
+    Opponent = AwayTeam,
+    Location = "Home",
+    PointsFor = HomeScore,
+    PointsAgainst = AwayScore,
+    Moneyline = HomeMoneyline,
+    Result = ifelse(HomeScore > AwayScore, "Win", "Loss")
+  ) %>%
+  
+  # Add away team rows
+  bind_rows(
+    cleaned_data %>%
+      transmute(
+        Id,
+        Team = AwayTeam,
+        Opponent = HomeTeam,
+        Location = "Away",
+        PointsFor = AwayScore,
+        PointsAgainst = HomeScore,
+        Moneyline = AwayMoneyline,
+        Result = ifelse(AwayScore > HomeScore, "Win", "Loss")
+      )
+  )
+
+total_games <- team_game_results %>%
+  str(TotalGames = n_distinct(Id))
+
+
+```
+```{r}
+team_game_results <- team_game_results %>%
+  filter(!is.na(Moneyline))
+
+n_distinct(team_game_results$Id)
+```
+
+```{r}
+team_game_results <- team_game_results %>%
+  mutate(
+    MLcorrect = if_else(
+      (Moneyline < 0 & Result == "Win") |
+      (Moneyline > 0 & Result == "Loss"),
+      "Yes",
+      "No"
+    )
+  )
+str(team_game_results)
+```
+
+```{r}
+library(dplyr)
+
+team_ml_summary <- team_game_results %>%
+  group_by(Team) %>%
+  summarise(
+    TotalGames = n(),
+    MLcorrect_Count = sum(MLcorrect == "Yes", na.rm = TRUE),
+    MLcorrect_Pct = round(MLcorrect_Count / TotalGames, 3),
+    .groups = "drop"
+  ) %>%
+  filter(TotalGames >= 15) %>%
+  arrange(desc(MLcorrect_Pct))
+
+View(team_ml_summary)
+str(team_ml_summary)
+mean(team_ml_summary$TotalGames)
+mean(team_ml_summary$MLcorrect_Pct)
+
+```
+
+```{r}
+total_games <- cleaned_data %>%
+  summarise(TotalGames = n_distinct(Id))
+
+total_games
+
+```
+```{r}
+library(ggplot2)
+library(dplyr)
+
+team_ml_summary %>%
+  arrange(desc(MLcorrect_Pct)) %>%
+  slice(seq(1, n(), by = 5)) %>%
+  mutate(Team = reorder(Team, MLcorrect_Pct)) %>%
+  
+  ggplot(aes(x = Team, y = MLcorrect_Pct)) +
+  geom_col(fill = "#DA6016", width = 0.7) +
+  coord_flip() +
+  labs(
+    title = "MCP by Team (every 5th Team w/ N > 15)",
+    x = "Team",
+    y = "ML Correct Percentage"
+  ) +
+   theme_minimal(base_size = 13) +
+  theme(
+    plot.title = element_text( size = 14),
+    axis.text.y = element_text(size = 8),
+    panel.grid.major.y = element_blank() )
+
+```
+
+```{r}
+library(dplyr)
+
+penn_state_games <- team_game_results %>%
+  filter(Team == "Penn State")
+
+# View results
+penn_state_games
+
+
+```
+```{r}
+#Just betting on PSU for 22 Games
+library(dplyr)
+
+bet_amount <- 10
+
+penn_state_profit <- penn_state_games %>%
+  mutate(
+    Profit = case_when(
+      Result == "Win" & Moneyline < 0 ~ bet_amount / (abs(Moneyline) / 100),
+      Result == "Win" & Moneyline > 0 ~ bet_amount * (Moneyline / 100),
+      Result == "Loss" ~ -bet_amount,
+      TRUE ~ 0
+    )
+  )
+
+# View individual game profits
+penn_state_profit
+
+# Total profit across all games
+total_profit <- sum(penn_state_profit$Profit, na.rm = TRUE)
+
+total_profit
+```
+```{r}
+#PSU Straights Betting 100% Conforming
+library(dplyr)
+
+bet_amount <- 10
+
+penn_state_games <- penn_state_games %>%
+  mutate(
+    Profit = case_when(
+      Result == "Win" & Moneyline < 0 ~ bet_amount / (abs(Moneyline) / 100),
+      Result == "Win" & Moneyline > 0 ~ bet_amount * (Moneyline / 100),
+      Result == "Loss" & Moneyline < 0 ~ bet_amount * (abs(Moneyline) / 100),
+      Result == "Loss" & Moneyline > 0 ~ bet_amount / (Moneyline / 100),
+      TRUE ~ 0
+    )
+  )
+
+penn_state_games
+
+sum(penn_state_profit_perfect$Profit, na.rm = TRUE)
+
+```
+```{r}
+#PSU Snowballed Bankroll 
+library(dplyr)
+
+starting_bankroll <- 10
+
+penn_state_games <- penn_state_games %>%
+  mutate(
+    # Convert Profit (based on $10 bet) into return multiplier
+    Multiplier = 1 + (Profit / 10),
+    
+    # Sequential bankroll after each game
+    Bankroll = starting_bankroll * cumprod(Multiplier),
+    
+    # SB Profit = cumulative profit relative to starting bankroll
+    `SB Profit` = Bankroll - starting_bankroll
+  )
+
+penn_state_games
+
+```
+```{r}
+library(dplyr)
+
+team_game_results <- team_game_results %>%
+  group_by(Team) %>%
+  mutate(
+    TotalGames = n(),
+    MLcorrect_Pct = mean(MLcorrect == "Yes", na.rm = TRUE)
+  ) %>%
+  ungroup() %>%
+  filter(TotalGames >= 15) %>%
+  arrange(desc(MLcorrect_Pct))
+
+team_game_results
+
+```
+```{r}
+#Top 5 MLPCT team (not actually valuable, just curious about predictability vs range)
+library(dplyr)
+
+bet_amount <- 10
+
+selected_teams <- c("Penn State", "Boise State", 
+                    "Kent State", "Oregon", "Temple")
+
+team_profit_summary <- team_game_results %>%
+  filter(Team %in% selected_teams) %>%
+  mutate(
+    Profit = case_when(
+      Result == "Win" & Moneyline < 0 ~ bet_amount / (abs(Moneyline) / 100),
+      Result == "Win" & Moneyline > 0 ~ bet_amount * (Moneyline / 100),
+      Result == "Loss" ~ -bet_amount,
+      TRUE ~ 0
+    )
+  ) %>%
+  group_by(Team) %>%
+  summarise(
+    Games = n(),
+    Total_Profit = round(sum(Profit, na.rm = TRUE), 2),
+    .groups = "drop"
+  ) %>%
+  arrange(desc(Total_Profit))
+
+team_profit_summary
+
+```
+```{r}
+library(dplyr)
+
+bet_amount <- 10
+
+team_profit_rankings <- team_game_results %>%
+  mutate(
+    Profit = case_when(
+      Result == "Win" & Moneyline < 0 ~ bet_amount / (abs(Moneyline) / 100),
+      Result == "Win" & Moneyline > 0 ~ bet_amount * (Moneyline / 100),
+      Result == "Loss" ~ -bet_amount,
+      TRUE ~ 0
+    )
+  ) %>%
+  group_by(Team) %>%
+  summarise(
+    Games = n(),
+    Total_Profit = sum(Profit, na.rm = TRUE),
+    Total_Bet = Games * bet_amount,
+    ROI = Total_Profit / Total_Bet,
+    .groups = "drop"
+  ) %>%
+  filter(Games >= 15) %>%
+  arrange(desc(ROI))
+
+
+team_profit_rankings
+
+```
+
+
